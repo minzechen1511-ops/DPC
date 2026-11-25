@@ -150,11 +150,16 @@ export function migrateProjectSchema(raw: any): DigitalProductProject {
       ...(input.preferences || {}),
       automationMode,
       autoApproveNonCritical: false,
+      experienceMode:
+        input.preferences?.experienceMode === 'expert' || input.preferences?.experienceMode === 'guided'
+          ? input.preferences.experienceMode
+          : 'autopilot',
     },
     workflow: {
       ...baseline.workflow,
       ...(input.workflow || {}),
       isAutopilotRunning: false,
+      researchDraftMode: Boolean(input.workflow?.researchDraftMode),
       stageStatuses: {
         ...baseline.workflow.stageStatuses,
         ...(input.workflow?.stageStatuses || {}),

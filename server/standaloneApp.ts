@@ -27,6 +27,7 @@ export async function startStandaloneServer(options: {
   };
 
   const store = await createDataStore(config);
+  await store.recoverInterruptedJobs();
   const openrouterFlowStore = new Map<string, PendingOpenRouterFlow>();
 
   const app = express();

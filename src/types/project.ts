@@ -52,6 +52,8 @@ export interface UserPreferences {
   automationMode: 'selection_autopilot' | 'manual_review' | 'guided_until_gate';
   referenceTarget: 8 | 20 | 30;
   autoApproveNonCritical: boolean;
+  experienceMode?: 'autopilot' | 'guided' | 'expert';
+  optionalFocus?: string;
 }
 
 export type MarketSourceClass =
@@ -678,6 +680,9 @@ export interface DigitalProductProject {
     };
     isAutopilotRunning: boolean;
     lastCheckpoint: string;
+    autopilotJobId?: string | null;
+    researchDraftMode?: boolean;
+    fieldProvenance?: Record<string, string>;
   };
   marketResearch: {
     scanState?: 'running' | 'complete' | 'error';
@@ -689,6 +694,12 @@ export interface DigitalProductProject {
     topicCandidates: TopicCandidate[];
     selectedTopicId: string | null;
     confidence: 'HIGH' | 'MEDIUM' | 'LIMITED';
+    ideaHypothesis?: string;
+    opportunityScanMeta?: {
+      lastScannedAt: string;
+      sourceMode: 'live' | 'mixed' | 'hypothesis_fallback';
+      note: string;
+    };
   };
   intake: ProjectIntake;
   uvz: UVZAnalysis;

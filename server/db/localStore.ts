@@ -264,20 +264,36 @@ export class LocalStore implements DataStore {
   async createJob(input: {
     userId: string;
     projectId: string;
-    mode: 'manual_review' | 'guided_until_gate';
+    mode: 'manual_review' | 'guided_until_gate' | 'autopilot';
+    kind?: 'guided' | 'autopilot';
     stopAtGate?: 'gateA' | 'gateB' | 'gateC' | null;
-    steps: Array<{ stepOrder: number; stepKey: string; input?: Record<string, unknown> }>;
+    idempotencyKey?: string | null;
+    projectSnapshot?: DigitalProductProject | null;
+    steps: Array<{ stepOrder: number; stepKey: string; input?: Record<string, unknown>; inputHash?: string | null }>;
   }): Promise<{ job: WorkflowJobRecord; steps: JobStepRecord[] }> {
     const now = new Date().toISOString();
+    const sanitizedSnapshot = input.projectSnapshot
+      ? sanitizeProjectForExport(input.projectSnapshot)
+      : null;
     const job: WorkflowJobRecord = {
       id: uid('job'),
       userId: input.userId,
       projectId: input.projectId,
       mode: input.mode,
+      kind: input.kind || (input.mode === 'autopilot' ? 'autopilot' : 'guided'),
       status: 'queued',
       currentStep: input.steps[0]?.stepKey || null,
       stopAtGate: input.stopAtGate ?? null,
+      idempotencyKey: input.idempotencyKey ?? null,
+      checkpointRef: null,
       errorMessage: null,
+      errorCode: null,
+      recoverable: true,
+      retryAfterSeconds: null,
+      leaseOwner: null,
+      leaseExpiresAt: null,
+      projectSnapshot: sanitizedSnapshot,
+      usageTotals: { calls: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0, estimatedCostUsd: 0 },
       startedAt: null,
       completedAt: null,
       createdAt: now,
@@ -291,7 +307,15 @@ export class LocalStore implements DataStore {
       status: 'pending',
       input: s.input || {},
       output: {},
+      checkpointRef: null,
+      inputHash: s.inputHash ?? null,
+      outputHash: null,
+      provider: null,
+      model: null,
+      usage: null,
       errorMessage: null,
+      errorCode: null,
+      recoverable: true,
       attempts: 0,
       startedAt: null,
       completedAt: null,
@@ -299,6 +323,26 @@ export class LocalStore implements DataStore {
     this.state.workflowJobs.unshift(job);
     this.state.jobSteps.push(...steps);
     this.flush();
+    return { job, steps };
+  }
+
+  async findJobByIdempotencyKey(
+    userId: string,
+    projectId: string,
+    idempotencyKey: string
+  ): Promise<{ job: WorkflowJobRecord; steps: JobStepRecord[] } | null> {
+    if (!idempotencyKey) return null;
+    const job = this.state.workflowJobs.find(
+      (j) =>
+        j.userId === userId &&
+        j.projectId === projectId &&
+        j.idempotencyKey === idempotencyKey &&
+        j.status !== 'cancelled'
+    );
+    if (!job) return null;
+    const steps = this.state.jobSteps
+      .filter((s) => s.jobId === job.id)
+      .sort((a, b) => a.stepOrder - b.stepOrder);
     return { job, steps };
   }
 
@@ -326,13 +370,30 @@ export class LocalStore implements DataStore {
     patch: Partial<
       Pick<
         WorkflowJobRecord,
-        'status' | 'currentStep' | 'stopAtGate' | 'errorMessage' | 'startedAt' | 'completedAt'
+        | 'status'
+        | 'currentStep'
+        | 'stopAtGate'
+        | 'checkpointRef'
+        | 'errorMessage'
+        | 'errorCode'
+        | 'recoverable'
+        | 'retryAfterSeconds'
+        | 'leaseOwner'
+        | 'leaseExpiresAt'
+        | 'projectSnapshot'
+        | 'usageTotals'
+        | 'startedAt'
+        | 'completedAt'
       >
     >
   ): Promise<WorkflowJobRecord | null> {
     const job = this.state.workflowJobs.find((j) => j.id === jobId && j.userId === userId);
     if (!job) return null;
-    Object.assign(job, patch, { updatedAt: new Date().toISOString() });
+    const safePatch = { ...patch };
+    if (safePatch.projectSnapshot) {
+      safePatch.projectSnapshot = sanitizeProjectForExport(safePatch.projectSnapshot);
+    }
+    Object.assign(job, safePatch, { updatedAt: new Date().toISOString() });
     this.flush();
     return job;
   }
@@ -341,7 +402,22 @@ export class LocalStore implements DataStore {
     userId: string,
     stepId: string,
     patch: Partial<
-      Pick<JobStepRecord, 'status' | 'output' | 'errorMessage' | 'attempts' | 'startedAt' | 'completedAt'>
+      Pick<
+        JobStepRecord,
+        | 'status'
+        | 'output'
+        | 'checkpointRef'
+        | 'outputHash'
+        | 'provider'
+        | 'model'
+        | 'usage'
+        | 'errorMessage'
+        | 'errorCode'
+        | 'recoverable'
+        | 'attempts'
+        | 'startedAt'
+        | 'completedAt'
+      >
     >
   ): Promise<JobStepRecord | null> {
     const step = this.state.jobSteps.find((s) => s.id === stepId);
@@ -351,6 +427,43 @@ export class LocalStore implements DataStore {
     Object.assign(step, patch);
     this.flush();
     return step;
+  }
+
+  async recoverInterruptedJobs(): Promise<number> {
+    const activeStatuses = new Set([
+      'running',
+      'researching',
+      'drafting_plan',
+      'generating_chapters',
+      'generating_resources',
+      'designing',
+      'generating_sales_assets',
+      'auditing',
+      'retry_wait',
+    ]);
+    let recovered = 0;
+    const now = new Date().toISOString();
+    for (const job of this.state.workflowJobs) {
+      if (activeStatuses.has(job.status)) {
+        job.status = 'paused';
+        job.leaseOwner = null;
+        job.leaseExpiresAt = null;
+        job.errorMessage =
+          job.errorMessage || 'Worker process restarted during execution; resume cleanly from saved step checkpoint.';
+        job.recoverable = true;
+        job.updatedAt = now;
+        for (const step of this.state.jobSteps) {
+          if (step.jobId === job.id && step.status === 'running') {
+            step.status = 'pending';
+          }
+        }
+        recovered++;
+      }
+    }
+    if (recovered > 0) {
+      this.flush();
+    }
+    return recovered;
   }
 
   async recordUsageEvent(

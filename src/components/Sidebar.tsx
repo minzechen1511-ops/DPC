@@ -1,10 +1,14 @@
-import {recommendedJourneyStage, stageName, journeyStepState} from '../utils/stageJourney.ts';
+import {
+  recommendedJourneyStage,
+  stageName,
+  journeyStepState,
+  mapStageToSimpleStage,
+} from '../utils/stageJourney.ts';
 import { isRetrievedSource } from '../utils/sourceEvidence.ts';
 import React, { useState } from 'react';
 import {
   LayoutDashboard,
   PlusCircle,
-  TrendingUp,
   Sparkles,
   FileText,
   Target,
@@ -26,14 +30,21 @@ import {
   Clock,
   Search,
   X,
+  Hammer,
+  FileCheck2,
 } from 'lucide-react';
 import { DigitalProductProject, StageId } from '../types/project.ts';
+import type { ExperienceMode } from '../types/autopilot.ts';
 import { Language, translations } from '../utils/i18n.ts';
 import { StudioLogo } from './StudioLogo.tsx';
 
 export type NavigationItem =
   | StageId
   | 'dashboard'
+  | 'discover'
+  | 'plan'
+  | 'build'
+  | 'review_export'
   | 'new_project'
   | 'my_projects'
   | 'ai_settings'
@@ -46,6 +57,8 @@ interface SidebarProps {
   activeView: NavigationItem;
   setActiveView: (view: NavigationItem) => void;
   progressPercent: number;
+  experienceMode?: ExperienceMode;
+  onChangeExperienceMode?: (mode: ExperienceMode) => void;
   lang?: Language;
 }
 
@@ -68,14 +81,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeView,
   setActiveView,
   progressPercent,
+  experienceMode = project.preferences?.experienceMode || 'autopilot',
+  onChangeExperienceMode,
   lang = 'en',
 }) => {
   const t = translations[lang];
   const [query, setQuery] = useState('');
+  const isZh = lang === 'zh';
 
   const getStageStatusIcon = (stageId: StageId) => {
-    const status = journeyStepState(project,stageId)==='needs_review'?'NEEDS_REVIEW':
-      stageId === 'topic_selection' && project.workflow.gates.gateA.isApproved
+    const status =
+      journeyStepState(project, stageId) === 'needs_review'
+        ? 'NEEDS_REVIEW'
+        : stageId === 'topic_selection' && project.workflow.gates.gateA.isApproved
         ? 'COMPLETED'
         : project.workflow.stageStatuses[stageId];
     if (status === 'COMPLETED') {
@@ -91,9 +109,51 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const nextId = recommendedJourneyStage(project);
-  const nextStep = {id:nextId,label:stageName(nextId,lang)};
+  const simpleNextId = mapStageToSimpleStage(nextId);
+  const nextStep =
+    experienceMode === 'expert'
+      ? { id: nextId as NavigationItem, label: stageName(nextId, lang) }
+      : {
+          id: simpleNextId as NavigationItem,
+          label:
+            simpleNextId === 'discover'
+              ? isZh
+                ? '1. 市場題材探索'
+                : '1. Discover'
+              : simpleNextId === 'plan'
+              ? isZh
+                ? '2. 自動產品企劃'
+                : '2. Plan'
+              : simpleNextId === 'build'
+              ? isZh
+                ? '3. 自動產線生成'
+                : '3. Build'
+              : isZh
+              ? '4. 審核與匯出'
+              : '4. Review & Export',
+        };
 
-  const navGroups: NavGroup[] = [
+  const autopilotGroups: NavGroup[] = [
+    {
+      group: isZh ? 'Market-First 自動導航' : 'Autopilot Workspace',
+      items: [
+        { id: 'dashboard', label: isZh ? '首頁開始 (Start)' : 'Start', icon: LayoutDashboard },
+        { id: 'discover', label: isZh ? '1. 探索市場機會' : '1. Discover', icon: Compass },
+        { id: 'plan', label: isZh ? '2. 產品藍圖確認' : '2. Plan', icon: FileCheck2 },
+        { id: 'build', label: isZh ? '3. 自動生成產線' : '3. Build', icon: Hammer },
+        { id: 'review_export', label: isZh ? '4. 預覽、審核與匯出' : '4. Review & Export', icon: Download },
+      ],
+    },
+    {
+      group: isZh ? '專案與 AI 設定' : 'Library & Engine',
+      items: [
+        { id: 'my_projects', label: t.navMyProjects, icon: FolderKanban },
+        { id: 'ai_settings', label: t.navAiSettings, icon: Cpu },
+      ],
+    },
+  ];
+
+  const expertGroups: NavGroup[] = [
     {
       group: t.groupStart,
       items: [
@@ -144,6 +204,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
   ];
 
+  const navGroups = experienceMode === 'expert' ? expertGroups : autopilotGroups;
+
   const verifiedRefCount = (project.referenceLibrary?.cards || []).filter(isRetrievedSource).length;
   const completedChapterCount = (project.outline || []).filter((c) => c.isCompleted).length;
   const totalChapterCount = (project.outline || []).length;
@@ -152,7 +214,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <aside
       id="workspace-navigation"
-      aria-label={lang === 'en' ? 'Workspace navigation' : '工作區導覽'}
+      aria-label={isZh ? '工作區導覽' : 'Workspace navigation'}
       className={`workspace-sidebar ${isOpen ? 'is-open' : ''} text-slate-200 flex flex-col shrink-0 border-r`}
     >
       <div className="sidebar-brand">
@@ -163,21 +225,56 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           onClick={onClose}
           className="navigation-toggle p-2"
-          aria-label={lang === 'en' ? 'Close navigation' : '關閉導覽'}
+          aria-label={isZh ? '關閉導覽' : 'Close navigation'}
         >
           <X size={20} />
         </button>
       </div>
 
-      <label className="navigation-search">
-        <Search size={16} aria-hidden="true" />
-        <span className="sr-only">{lang === 'en' ? 'Find a workspace' : '搜尋工作區'}</span>
-        <input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={lang === 'en' ? 'Find a workspace…' : '搜尋工作區…'}
-        />
-      </label>
+      {/* Mode Switcher: Autopilot | Guided | Expert */}
+      {onChangeExperienceMode && (
+        <div className="px-3.5 pb-3">
+          <div
+            role="group"
+            aria-label={isZh ? '操作模式切換' : 'Studio Experience Mode'}
+            className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-900/80 border border-cyan-900/50 text-[11px] font-semibold"
+          >
+            {(
+              [
+                ['autopilot', isZh ? '自動' : 'Autopilot'],
+                ['guided', isZh ? '引導' : 'Guided'],
+                ['expert', isZh ? '專家' : 'Expert'],
+              ] as Array<[ExperienceMode, string]>
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={experienceMode === mode}
+                onClick={() => onChangeExperienceMode(mode)}
+                className={`py-1.5 rounded-md transition-colors ${
+                  experienceMode === mode
+                    ? 'bg-teal-600 text-white shadow-xs'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {experienceMode === 'expert' && (
+        <label className="navigation-search">
+          <Search size={16} aria-hidden="true" />
+          <span className="sr-only">{isZh ? '搜尋工作區' : 'Find a workspace'}</span>
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={isZh ? '搜尋工作區…' : 'Find a workspace…'}
+          />
+        </label>
+      )}
 
       {/* Overall Telemetry & Next Recommended Step */}
       <div className="px-4 pb-4 pt-1 border-b border-cyan-900/50 space-y-3">
@@ -216,7 +313,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           className="w-full px-3 py-2.5 rounded-lg bg-teal-500/20 hover:bg-teal-500/30 border border-teal-400/40 text-left transition-colors flex items-center justify-between gap-2"
         >
           <span className="text-xs font-semibold text-teal-100 truncate">
-            {lang === 'en' ? 'Next: ' : '下一步：'}
+            {isZh ? '下一步：' : 'Next: '}
             {nextStep.label}
           </span>
           <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
@@ -274,15 +371,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
             group.items.some((item) => item.label.toLowerCase().includes(query.toLowerCase()))
           ) && (
             <p className="px-2.5 text-sm text-slate-300">
-              {lang === 'en' ? 'No matching workspace.' : '找不到相符的工作區。'}
+              {isZh ? '找不到相符的工作區。' : 'No matching workspace.'}
             </p>
           )}
       </nav>
 
       {/* Footer Info */}
       <div className="px-4 py-3 border-t border-cyan-900/50 text-xs text-slate-300 flex items-center justify-between">
-        <span>{lang === 'en' ? 'Commercial Cloud' : '商業雲端正式版'}</span>
-        <span className="font-mono font-semibold text-cyan-300">GEMINI</span>
+        <span>{isZh ? '商業雲端正式版' : 'Commercial Cloud'}</span>
+        <span className="font-mono font-semibold text-cyan-300">
+          {experienceMode.toUpperCase()}
+        </span>
       </div>
     </aside>
   );

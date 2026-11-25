@@ -44,19 +44,49 @@ export type WorkflowJobStatus =
   | 'running'
   | 'paused'
   | 'waiting_gate'
+  | 'waiting_gate_b'
+  | 'waiting_gate_c'
+  | 'researching'
+  | 'drafting_plan'
+  | 'generating_chapters'
+  | 'generating_resources'
+  | 'designing'
+  | 'generating_sales_assets'
+  | 'auditing'
+  | 'retry_wait'
+  | 'blocked_quota'
+  | 'blocked_evidence'
   | 'completed'
   | 'failed'
   | 'cancelled';
+
+export interface JobUsageTotals {
+  calls: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+}
 
 export interface WorkflowJobRecord {
   id: string;
   userId: string;
   projectId: string;
-  mode: 'manual_review' | 'guided_until_gate';
+  mode: 'manual_review' | 'guided_until_gate' | 'autopilot';
+  kind?: 'guided' | 'autopilot';
   status: WorkflowJobStatus;
   currentStep: string | null;
   stopAtGate: 'gateA' | 'gateB' | 'gateC' | null;
+  idempotencyKey?: string | null;
+  checkpointRef?: string | null;
   errorMessage: string | null;
+  errorCode?: string | null;
+  recoverable?: boolean;
+  retryAfterSeconds?: number | null;
+  leaseOwner?: string | null;
+  leaseExpiresAt?: string | null;
+  projectSnapshot?: DigitalProductProject | null;
+  usageTotals?: JobUsageTotals;
   startedAt: string | null;
   completedAt: string | null;
   createdAt: string;
@@ -71,7 +101,20 @@ export interface JobStepRecord {
   status: 'pending' | 'running' | 'completed' | 'skipped_locked' | 'failed' | 'cancelled';
   input: Record<string, unknown>;
   output: Record<string, unknown>;
+  checkpointRef?: string | null;
+  inputHash?: string | null;
+  outputHash?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  usage?: {
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+    estimatedCostUsd: number;
+  } | null;
   errorMessage: string | null;
+  errorCode?: string | null;
+  recoverable?: boolean;
   attempts: number;
   startedAt: string | null;
   completedAt: string | null;
@@ -132,22 +175,66 @@ export interface DataStore {
   createJob(input: {
     userId: string;
     projectId: string;
-    mode: 'manual_review' | 'guided_until_gate';
+    mode: 'manual_review' | 'guided_until_gate' | 'autopilot';
+    kind?: 'guided' | 'autopilot';
     stopAtGate?: 'gateA' | 'gateB' | 'gateC' | null;
-    steps: Array<{ stepOrder: number; stepKey: string; input?: Record<string, unknown> }>;
+    idempotencyKey?: string | null;
+    projectSnapshot?: DigitalProductProject | null;
+    steps: Array<{ stepOrder: number; stepKey: string; input?: Record<string, unknown>; inputHash?: string | null }>;
   }): Promise<{ job: WorkflowJobRecord; steps: JobStepRecord[] }>;
+  findJobByIdempotencyKey(
+    userId: string,
+    projectId: string,
+    idempotencyKey: string
+  ): Promise<{ job: WorkflowJobRecord; steps: JobStepRecord[] } | null>;
   listJobs(userId: string, projectId?: string): Promise<WorkflowJobRecord[]>;
   getJobWithSteps(userId: string, jobId: string): Promise<{ job: WorkflowJobRecord; steps: JobStepRecord[] } | null>;
   updateJob(
     userId: string,
     jobId: string,
-    patch: Partial<Pick<WorkflowJobRecord, 'status' | 'currentStep' | 'stopAtGate' | 'errorMessage' | 'startedAt' | 'completedAt'>>
+    patch: Partial<
+      Pick<
+        WorkflowJobRecord,
+        | 'status'
+        | 'currentStep'
+        | 'stopAtGate'
+        | 'checkpointRef'
+        | 'errorMessage'
+        | 'errorCode'
+        | 'recoverable'
+        | 'retryAfterSeconds'
+        | 'leaseOwner'
+        | 'leaseExpiresAt'
+        | 'projectSnapshot'
+        | 'usageTotals'
+        | 'startedAt'
+        | 'completedAt'
+      >
+    >
   ): Promise<WorkflowJobRecord | null>;
   updateJobStep(
     userId: string,
     stepId: string,
-    patch: Partial<Pick<JobStepRecord, 'status' | 'output' | 'errorMessage' | 'attempts' | 'startedAt' | 'completedAt'>>
+    patch: Partial<
+      Pick<
+        JobStepRecord,
+        | 'status'
+        | 'output'
+        | 'checkpointRef'
+        | 'outputHash'
+        | 'provider'
+        | 'model'
+        | 'usage'
+        | 'errorMessage'
+        | 'errorCode'
+        | 'recoverable'
+        | 'attempts'
+        | 'startedAt'
+        | 'completedAt'
+      >
+    >
   ): Promise<JobStepRecord | null>;
+  recoverInterruptedJobs(): Promise<number>;
 
   // Usage Events
   recordUsageEvent(input: Omit<UsageEventRecord, 'id' | 'createdAt'>): Promise<UsageEventRecord>;

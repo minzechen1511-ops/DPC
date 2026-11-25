@@ -26,7 +26,8 @@ function isValidProjectShape(obj: any): obj is DigitalProductProject {
 
 async function compileVerifiedZipBundle(
   rawProject: DigitalProductProject,
-  mode: 'buyer_bundle' | 'author_review'
+  mode: 'buyer_bundle' | 'author_review',
+  verifySources: typeof verifyReferenceRecords = verifyReferenceRecords
 ): Promise<{
   status: number;
   errorPayload?: Record<string, any>;
@@ -54,7 +55,7 @@ async function compileVerifiedZipBundle(
 
     const retrievedSources = (project.referenceLibrary?.cards || []).filter(isRetrievedSource);
     if (retrievedSources.length > 0) {
-      sourceReport = await verifyReferenceRecords(retrievedSources);
+      sourceReport = await verifySources(retrievedSources);
       if (!sourceReport.valid) {
         return {
           status: 422,
@@ -89,10 +90,12 @@ export function createProjectRouter(deps: {
   store: DataStore;
   config: AppConfig;
   verifyToken?: FirebaseTokenVerifier;
+  verifySources?: typeof verifyReferenceRecords;
 }): Router {
   const router = express.Router();
   const { store } = deps;
   const requireAuth = createRequireFirebaseAuth(deps.verifyToken);
+  const verifySources = deps.verifySources || verifyReferenceRecords;
 
   router.use(requireAuth);
 
@@ -106,7 +109,7 @@ export function createProjectRouter(deps: {
       return res.status(400).json({ error: 'Valid project payload with projectId is required.' });
     }
 
-    const compiled = await compileVerifiedZipBundle(candidate, mode);
+    const compiled = await compileVerifiedZipBundle(candidate, mode, verifySources);
     if (compiled.errorPayload || !compiled.buffer || !compiled.filename) {
       return res.status(compiled.status).json(compiled.errorPayload);
     }
@@ -347,7 +350,7 @@ export function createProjectRouter(deps: {
       return res.status(404).json({ error: 'Project not found.' });
     }
 
-    const compiled = await compileVerifiedZipBundle(row.data, mode);
+    const compiled = await compileVerifiedZipBundle(row.data, mode, verifySources);
     if (compiled.errorPayload || !compiled.buffer || !compiled.filename) {
       return res.status(compiled.status).json(compiled.errorPayload);
     }

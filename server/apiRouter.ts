@@ -22,6 +22,9 @@ import {
 } from './security/firebaseToken.ts';
 import { isPrivateOrInvalidPublicUrl } from '../src/utils/manualEvidenceReview.ts';
 
+import type { ServerAiExecutorFn } from './ai/serverAiExecutor.ts';
+import type { WorkerAdapter } from './jobs/workerAdapter.ts';
+
 export interface ApiRouterDeps {
   store?: DataStore;
   config?: AppConfig;
@@ -30,6 +33,11 @@ export interface ApiRouterDeps {
   openrouterKeyInfoFn?: typeof fetchOpenRouterKeyInfo;
   openrouterModelsFn?: typeof fetchOpenRouterModelCatalog;
   openrouterChatFn?: typeof callOpenRouterChat;
+  customAiTransport?: ServerAiExecutorFn;
+  workerAdapter?: WorkerAdapter;
+  allowNetworkResearch?: boolean;
+  refinePlanWithAi?: boolean;
+  verifySources?: typeof verifyReferenceRecords;
 }
 
 export function createApiRouter(deps: ApiRouterDeps = {}): Router {
@@ -98,7 +106,15 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
   });
 
   // Authenticated multi-user project backup/bundle export & server routes
-  router.use('/projects', createProjectRouter({ store, config, verifyToken: deps.verifyToken }));
+  router.use(
+    '/projects',
+    createProjectRouter({
+      store,
+      config,
+      verifyToken: deps.verifyToken,
+      verifySources: deps.verifySources,
+    })
+  );
 
   // Authenticated server-side Gemini & OpenRouter AI engine proxy
   router.use(
@@ -113,11 +129,22 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
     })
   );
 
-  // Authenticated guided workflow jobs
-  router.use('/jobs', createJobRouter({ store, config, verifyToken: deps.verifyToken }));
+  // Authenticated guided & autopilot workflow jobs
+  router.use(
+    '/jobs',
+    createJobRouter({
+      store,
+      config,
+      verifyToken: deps.verifyToken,
+      customAiTransport: deps.customAiTransport,
+      workerAdapter: deps.workerAdapter,
+      allowNetworkResearch: deps.allowNetworkResearch,
+      refinePlanWithAi: deps.refinePlanWithAi,
+    })
+  );
 
-  // Live market & academic reference research endpoints
-  router.get('/market/research', researchRateLimit, async (_req: Request, res: Response) => {
+  // Live market & academic reference research endpoints (support both GET and POST)
+  const handleMarketResearch = async (_req: Request, res: Response) => {
     await recordResearchEvent('market_research');
     try {
       return res.json(await collectMarketResearch());
@@ -126,7 +153,9 @@ export function createApiRouter(deps: ApiRouterDeps = {}): Router {
         .status(502)
         .json({ error: 'Market research failed. Retry after checking source access.' });
     }
-  });
+  };
+  router.get('/market/research', researchRateLimit, handleMarketResearch);
+  router.post('/market/research', researchRateLimit, handleMarketResearch);
 
   router.post('/market/resources/check', researchRateLimit, async (_req: Request, res: Response) => {
     await recordResearchEvent('market_research');

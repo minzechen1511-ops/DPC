@@ -60,15 +60,17 @@ Editing application files does **not** alter external Codex container networking
 - **Gate B Academic Reference Host Allowlist (Preserve Existing)**:
   - `api.crossref.org`, `www.ebi.ac.uk`, `europepmc.org`, `www.who.int`, `www.oecd.org`, `openstax.org`, `www.worldbank.org`, `www.imf.org`, `www.fao.org` (and permitted `.gov` / `.edu` / `.ac.uk` public research sources)
 
-## Four-step setup and internal workflow
+## Market-First Autopilot & Four-Stage Experience
 
-The primary setup journey is **Topic Discovery → Recommended Project Brief → Unique Value Zone (UVZ) → Transformation Map**, followed by Reference Library. Topic Discovery combines the supported scan, evidence/source listings, manual evidence fallback, topic comparison and explicit Gate A approval. Legacy `market_research` navigation opens this same screen; its data, services and stage ID are retained.
+The primary workflow supports three experience modes toggled directly in the sidebar (`Autopilot | Guided | Expert`), backed by a shared persisted project schema:
 
-The brief starts with recommended content, not mandatory detailed intake. Creator facts remain blank unless provided. AI polish and detailed editing are optional. UVZ/title suggestions remain unselected until the creator explicitly uses them. Changed inputs mark dependent drafts for review.
+- **Start / Dashboard** — Choose **Find Market Opportunities**, **Build from My Idea**, or **Resume a Project**; legacy 14-stage KPI telemetry remains available under a collapsible *Advanced Insights* panel.
+- **Stage 1 — Discover** (`discover`) — One-click market scan generating 5–8 deduplicated opportunity cards separating **Demand Evidence Strength** from **Product Opportunity Fit**, with explicit `Verified | Partial | Hypothesis` reliability badges and transparent Research Draft fallback when live collectors return limited data.
+- **Stage 2 — Plan** (`plan`) — Auto-synthesized single-page Product Blueprint (13-field Brief preserving blank creator fields with provenance, 3 UVZ options, Before/Bridge/After Transformation Map + 3 titles, Product Charter, 5–10 chapter Outline, and Pricing Hypothesis).
+- **Stage 3 — Build** (`build`) — Real durable server job orchestrator (`/api/jobs`) executing the 7-step generation pipeline (`research_sources` → `draft_plan` → `generate_chapters` → `generate_resources` → `design_brand` → `pricing_sales` → `audit_quality`) with per-chapter checkpoints, Pause / Resume / Retry / Cancel, Free-Only & budget enforcement, 429 retry backoff, and chapter lock protection. Locally runs via `LocalBackgroundWorkerAdapter` (`LOCAL_DEV_WORKER`); distributed dispatch via `CloudTasksWorkerAdapter` reports `BLOCKED_DEPLOYMENT_CONFIG` until `CLOUD_TASKS_*` environment variables are configured. See [Autopilot Architecture](docs/AUTOPILOT-ARCHITECTURE.md).
+- **Stage 4 — Review & Export** (`review_export`) — Split Reader Preview (`chapter` & `Styled E-Book` view) alongside a prioritized `BLOCKER / MAJOR / MINOR` Review Inbox, non-fabricating safe auto-fixes, explicit Gate C sign-off, and strict separation between **Author Review Draft (.ZIP)** and **Commercial Buyer Bundle (.ZIP)**.
 
-Real per-stage AI actions are available. The server job API stores metadata but has no generation worker; background setup generation, pause and resume are unavailable. Saved drafts can be reopened and individual failed requests retried. See [setup implementation and validation](docs/TOPIC-DISCOVERY-SETUP.md).
-
-The following 14 **internal stage IDs** remain for persisted-project compatibility and downstream gates:
+The following 14 **internal stage IDs** remain accessible in **Expert** mode for full granular editing and compatibility:
 
 1. `market_research` — Resource Directory (9 seed sources), live chart collectors, & Manual Evidence Review
 2. `topic_selection` — Niche candidates with separated **Evidence Strength** vs. **Product Suitability** & **Gate A** approval

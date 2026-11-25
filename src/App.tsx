@@ -71,6 +71,21 @@ import { ExportCenterView } from './components/views/ExportCenterView.tsx';
 import { MyProjectsView } from './components/views/MyProjectsView.tsx';
 import { AISettingsView } from './components/views/AISettingsView.tsx';
 import { AutomationSettingsView } from './components/views/AutomationSettingsView.tsx';
+import { DiscoverPage } from './components/experience/DiscoverPage.tsx';
+import { PlanPage } from './components/experience/PlanPage.tsx';
+import { BuildPage } from './components/experience/BuildPage.tsx';
+import { ReviewExportPage } from './components/experience/ReviewExportPage.tsx';
+import { useAutopilotJob } from './hooks/useAutopilotJob.ts';
+import type { ExperienceMode, SimpleStageId } from './types/autopilot.ts';
+import {
+  mapStageToSimpleStage,
+  simpleStageToDefaultInternalStage,
+} from './utils/stageJourney.ts';
+import {
+  buildIdeaOpportunityCard,
+  selectOpportunityForProject,
+} from './utils/opportunityScoring.ts';
+import { synthesizeAutopilotPlanDraft } from './utils/autopilotPlanning.ts';
 
 function createFreshBlankProject(): DigitalProductProject {
   const now = new Date().toISOString();
@@ -243,7 +258,16 @@ export default function App() {
 
             if (cloudList.length > 0) {
               const match = cloudList.find((p) => p.projectId === currentId) || cloudList[0];
-              if (!cloudHydratedRef.current && journeyStage(match.workflow.activeStage)) setActiveView(setupStage(match.workflow.activeStage) as NavigationItem);
+              if (!cloudHydratedRef.current && journeyStage(match.workflow.activeStage)) {
+                const mode = match.preferences?.experienceMode || 'autopilot';
+                const targetView =
+                  mode === 'expert'
+                    ? (setupStage(match.workflow.activeStage) as NavigationItem)
+                    : match.isBlankProject
+                    ? 'dashboard'
+                    : (mapStageToSimpleStage(match.workflow.activeStage) as NavigationItem);
+                setActiveView(targetView);
+              }
               if (!hasUnsavedCurrent || match.projectId !== currentId) {
                 skipAutosaveProjectIdRef.current = match.projectId;
                 dirtyProjectIdRef.current = null;
@@ -408,6 +432,17 @@ export default function App() {
   }, [navigationOpen]);
 
   const progressPercent = calculateOverallProgress(project);
+  const experienceMode: ExperienceMode = project.preferences?.experienceMode || 'autopilot';
+
+  const handleApplyAutopilotSnapshot = useCallback((nextProject: DigitalProductProject) => {
+    setProject(nextProject);
+  }, []);
+
+  const autopilotJob = useAutopilotJob({
+    project,
+    onApplySnapshot: handleApplyAutopilotSnapshot,
+    enabled: Boolean(authUser),
+  });
 
   const [researchBusy, setResearchBusy] = useState(false);
   const [directoryBusy, setDirectoryBusy] = useState(false);
@@ -479,6 +514,45 @@ export default function App() {
     const from=journeyStage(activeView);
     if (from && nextJourneyStage(from) === view) requestHandoff(from);
     else navigateJourney(view);
+  };
+
+  const handleChangeExperienceMode = (nextMode: ExperienceMode) => {
+    setProject((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      preferences: {
+        ...prev.preferences,
+        experienceMode: nextMode,
+      },
+    }));
+    const current = activeViewRef.current;
+    if (nextMode === 'expert') {
+      if (current === 'discover' || current === 'plan' || current === 'build' || current === 'review_export') {
+        setActiveView(simpleStageToDefaultInternalStage(current as SimpleStageId));
+      }
+    } else if (
+      current !== 'dashboard' &&
+      current !== 'my_projects' &&
+      current !== 'ai_settings' &&
+      current !== 'new_project'
+    ) {
+      setActiveView(mapStageToSimpleStage(current) as NavigationItem);
+    }
+  };
+
+  const handleStartFromIdea = (ideaText: string) => {
+    const ideaCard = buildIdeaOpportunityCard({
+      ideaText,
+      market: project.preferences.market || 'US',
+      language: project.preferences.language || (lang === 'zh' ? 'Traditional Chinese' : 'English'),
+      productFormat: project.preferences.productFormat || 'ebook_toolkit',
+    });
+    const selected = selectOpportunityForProject(project, ideaCard, { approveGateA: false });
+    const planned = synthesizeAutopilotPlanDraft(selected.project, {
+      preserveUserVerifiedFields: true,
+    });
+    setProject(planned.project);
+    setActiveView('plan');
   };
   useEffect(() => {
     if (!pendingHandoff || handoffRunner.current.busy) return;
@@ -966,8 +1040,15 @@ export default function App() {
 
   const handleSwitchProject = async (target: DigitalProductProject) => {
     const current = currentProjectRef.current;
+    const targetMode = target.preferences?.experienceMode || 'autopilot';
+    const nextDest = (p: DigitalProductProject): NavigationItem =>
+      targetMode === 'expert'
+        ? recommendedJourneyStage(p)
+        : p.isBlankProject
+        ? 'dashboard'
+        : (mapStageToSimpleStage(recommendedJourneyStage(p)) as NavigationItem);
     if (current.projectId === target.projectId) {
-      navigateJourney(recommendedJourneyStage(current));
+      navigateJourney(nextDest(current));
       return;
     }
     if (dirtyProjectIdRef.current === current.projectId || saveQueueRef.current.hasPending(current.projectId)) {
@@ -981,7 +1062,7 @@ export default function App() {
     skipAutosaveProjectIdRef.current = target.projectId;
     const selected = sanitizeProjectForStorage(target);
     setProject(selected);
-    navigateJourney(recommendedJourneyStage(selected));
+    navigateJourney(nextDest(selected));
     setSaveStatus('saved');
     setWorkflowError('');
     setWorkspaceError(null);
@@ -1230,9 +1311,97 @@ export default function App() {
         return (
           <DashboardView
             project={project}
+            savedProjects={savedProjects}
             setActiveView={navigateFromStage}
+            onStartFromIdea={handleStartFromIdea}
+            onSwitchProject={(target) => void handleSwitchProject(target)}
             progressPercent={progressPercent}
+            experienceMode={experienceMode}
             lang={lang}
+          />
+        );
+      case 'discover':
+        return (
+          <DiscoverPage
+            project={project}
+            lang={lang}
+            onApplyProject={(nextProj) => setProject(nextProj)}
+            onProceedToPlan={(nextProj) => {
+              setProject(nextProj);
+              setActiveView('plan');
+            }}
+            setActiveView={navigateFromStage}
+            researchBusy={researchBusy}
+            directoryBusy={directoryBusy}
+            researchError={researchError}
+            onRefreshResearch={handleRunMarketDiscovery}
+            onCheckResources={handleCheckResources}
+            onAddManualObservation={handleAddManualObservation}
+            onEditObservation={handleEditObservation}
+            onImportObservations={handleImportObservations}
+            onReviewObservation={handleReviewObservation}
+            onDeleteObservation={handleDeleteObservation}
+            onSynchronizeToGateA={handleSynchronizeMarketToGateA}
+            onSelectTopic={handleSelectTopic}
+            onApproveGateA={handleApproveGateA}
+            onRecordAiUsage={handleRecordAiUsage}
+          />
+        );
+      case 'plan':
+        return (
+          <PlanPage
+            project={project}
+            lang={lang}
+            budgetEstimate={autopilotJob.budgetEstimate}
+            onApplyProject={(nextProj) => setProject(nextProj)}
+            onApproveAndBuild={async (plannedProject) => {
+              setProject(plannedProject);
+              await persistProjectNow(plannedProject);
+              await autopilotJob.startAutopilotJob(plannedProject, { stopAtGate: 'gateC' });
+              setActiveView('build');
+            }}
+            onChangeTopic={() => setActiveView('discover')}
+            onOpenExpertStage={(stage) => {
+              handleChangeExperienceMode('expert');
+              setActiveView(stage);
+            }}
+          />
+        );
+      case 'build':
+        return (
+          <BuildPage
+            project={project}
+            lang={lang}
+            job={autopilotJob.job}
+            steps={autopilotJob.steps}
+            workerStatus={autopilotJob.workerStatus}
+            budgetEstimate={autopilotJob.budgetEstimate}
+            jobBusy={autopilotJob.busy}
+            jobError={autopilotJob.error}
+            isActive={autopilotJob.isActive}
+            onApplyProject={(nextProj) => setProject(nextProj)}
+            onStartJob={async (opts) => {
+              await persistProjectNow(project);
+              await autopilotJob.startAutopilotJob(project, opts);
+            }}
+            onPauseJob={() => autopilotJob.pauseJob()}
+            onResumeJob={() => autopilotJob.resumeJob(project)}
+            onRetryJob={() => autopilotJob.retryJob(project)}
+            onCancelJob={() => autopilotJob.cancelJob()}
+            onOpenReviewExport={() => setActiveView('review_export')}
+            onOpenPlan={() => setActiveView('plan')}
+          />
+        );
+      case 'review_export':
+        return (
+          <ReviewExportPage
+            project={project}
+            lang={lang}
+            onApplyProject={(nextProj) => setProject(nextProj)}
+            onOpenExpertStage={(stage) => {
+              handleChangeExperienceMode('expert');
+              setActiveView(stage);
+            }}
           />
         );
       case 'new_project':
@@ -1633,6 +1802,8 @@ export default function App() {
         activeView={activeView}
         setActiveView={navigateJourney}
         progressPercent={progressPercent}
+        experienceMode={experienceMode}
+        onChangeExperienceMode={handleChangeExperienceMode}
         lang={lang}
       />
 
@@ -1644,6 +1815,7 @@ export default function App() {
           activeView={activeView}
           setActiveView={navigateJourney}
           progressPercent={progressPercent}
+          experienceMode={experienceMode}
           lang={lang}
           setLang={setLang}
           saveStatus={saveStatus}

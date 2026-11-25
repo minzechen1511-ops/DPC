@@ -92,7 +92,7 @@ export function sanitizeProjectForExport(
       ...(cloned.aiSettings?.providerModels || {}),
       [normalizedProvider]: normalizedModel,
     },
-    freeOnly: false,
+    freeOnly: Boolean(cloned.aiSettings?.freeOnly ?? false),
     allowPaidFallback: Boolean(cloned.aiSettings?.allowPaidFallback ?? true),
     maxSpendPerRequest: Number(cloned.aiSettings?.maxSpendPerRequest ?? 0.5),
     dailyBudget: Number(cloned.aiSettings?.dailyBudget ?? 5),

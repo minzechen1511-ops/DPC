@@ -5,9 +5,64 @@ import {isRetrievedSource} from './sourceEvidence.ts';
 import {computeOutlineStageStatus, getStageMetadata} from './workflowEngine.ts';
 import {countManuscriptWords} from './textMetrics.ts';
 
+import type { SimpleStageId } from '../types/autopilot.ts';
+
 // Two legacy discovery IDs share one surface. Stored IDs and evidence stay intact.
 export const JOURNEY_STAGES: StageId[] = ['topic_selection','project_brief','uvz','transformation_map','reference_library','product_charter','outline_builder','content_studio','workbook_studio','quality_assurance','brand_design','pricing_launch','export_center'];
 export const JOURNEY_PHASES = [JOURNEY_STAGES.slice(0,4), JOURNEY_STAGES.slice(4,7), JOURNEY_STAGES.slice(7,10), JOURNEY_STAGES.slice(10)];
+export const AUTOPILOT_ORCHESTRATOR_AVAILABLE = true;
+export const SIMPLE_STAGES: readonly SimpleStageId[] = ['discover', 'plan', 'build', 'review_export'] as const;
+
+export function mapStageToSimpleStage(view: string): SimpleStageId | 'dashboard' | 'projects' | 'ai_settings' | 'automation_settings' | 'new_project' {
+  switch (view) {
+    case 'discover':
+    case 'market_research':
+    case 'topic_selection':
+      return 'discover';
+    case 'plan':
+    case 'project_brief':
+    case 'uvz':
+    case 'transformation_map':
+    case 'reference_library':
+    case 'product_charter':
+      return 'plan';
+    case 'build':
+    case 'outline_builder':
+    case 'content_studio':
+    case 'workbook_studio':
+    case 'brand_design':
+    case 'pricing_launch':
+      return 'build';
+    case 'review_export':
+    case 'quality_assurance':
+    case 'export_center':
+      return 'review_export';
+    case 'my_projects':
+      return 'projects';
+    case 'ai_settings':
+      return 'ai_settings';
+    case 'automation_settings':
+      return 'automation_settings';
+    case 'new_project':
+      return 'new_project';
+    default:
+      return 'dashboard';
+  }
+}
+
+export function simpleStageToDefaultInternalStage(stage: SimpleStageId): StageId {
+  switch (stage) {
+    case 'discover':
+      return 'topic_selection';
+    case 'plan':
+      return 'product_charter';
+    case 'build':
+      return 'content_studio';
+    case 'review_export':
+      return 'export_center';
+  }
+}
+
 export function journeyStage(view: string): StageId | undefined {
   const stage = setupStage(view) as StageId;
   return JOURNEY_STAGES.includes(stage) ? stage : undefined;
